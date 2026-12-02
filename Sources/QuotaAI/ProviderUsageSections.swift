@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ProviderUsageSections: View {
@@ -327,10 +328,24 @@ private struct WindowMeter: View {
     let providerName: String
     let window: UsageWindow
     @ObservedObject var settings: SettingsStore
+    @State private var isHoveringReset = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             meter(at: context.date)
+        }
+        .onDisappear {
+            setHoveringReset(false)
+        }
+    }
+
+    private func setHoveringReset(_ hovering: Bool) {
+        guard isHoveringReset != hovering else { return }
+        isHoveringReset = hovering
+        if hovering {
+            NSCursor.pointingHand.push()
+        } else {
+            NSCursor.pop()
         }
     }
 
@@ -355,15 +370,26 @@ private struct WindowMeter: View {
                 .tint(UsageGraphPalette.color(providerID: providerID, label: window.label))
                 .accessibilityHidden(true)
             if let reset = window.resetDescription(style: settings.resetTimeStyle, now: now) {
-                Text(reset)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    settings.resetTimeStyle.toggle()
+                } label: {
+                    Text(reset)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(.plain)
+                .onHover(perform: setHoveringReset)
+                .help(L("Click to toggle relative or exact reset time"))
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(meterAccessibilityLabel)
         .accessibilityValue(meterAccessibilityValue(at: now))
+        .modifier(ResetTimeToggleAccessibilityAction(isEnabled: window.resetsAt != nil) {
+            settings.resetTimeStyle.toggle()
+        })
     }
 
     private var progressValue: Double {
@@ -402,5 +428,18 @@ private struct WindowMeter: View {
             value = MenuBarAccessibilitySummary.appendQualifier(value, qualifier)
         }
         return value
+    }
+}
+
+private struct ResetTimeToggleAccessibilityAction: ViewModifier {
+    let isEnabled: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.accessibilityAction(named: L("Toggle reset time format"), action)
+        } else {
+            content
+        }
     }
 }

@@ -22,6 +22,10 @@ enum CountDirection: String {
 
 enum ResetTimeStyle: String {
     case relative, absolute
+
+    mutating func toggle() {
+        self = self == .relative ? .absolute : .relative
+    }
 }
 
 enum MenuBarDisplayStyle: String {

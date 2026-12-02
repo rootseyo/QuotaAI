@@ -36,6 +36,7 @@ struct QuotaAIApp: App {
         Settings {
             SettingsRootView(store: store, settings: settings)
         }
+        .defaultSize(width: 500, height: 420)
     }
 }
 

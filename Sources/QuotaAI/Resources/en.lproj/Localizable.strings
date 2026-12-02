@@ -110,6 +110,8 @@
 	<string>Claude API reporting returned HTTP %@</string>
 	<key>Claude Code sign-in expired — run Claude Code once to refresh it</key>
 	<string>Claude Code sign-in expired — run Claude Code once to refresh it</string>
+	<key>Click to toggle relative or exact reset time</key>
+	<string>Click to toggle relative or exact reset time</string>
 	<key>Codex CLI not found</key>
 	<string>Codex CLI not found</string>
 	<key>Codex accounts</key>
@@ -320,6 +322,8 @@
 	<string>This key lets apps call Kimi models using your prepaid balance. QuotaAI only reads how much balance is left; it cannot spend money or change your account.</string>
 	<key>Today's totals are not yet fully reported by Anthropic.</key>
 	<string>Today's totals are not yet fully reported by Anthropic.</string>
+	<key>Toggle reset time format</key>
+	<string>Toggle reset time format</string>
 	<key>Track renewal date</key>
 	<string>Track renewal date</string>
 	<key>Two-Line Remaining</key>

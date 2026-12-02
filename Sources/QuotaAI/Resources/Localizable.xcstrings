@@ -4340,6 +4340,38 @@
           }
         }
       }
+    },
+    "Click to toggle relative or exact reset time": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click to toggle relative or exact reset time"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haz clic para alternar entre tiempo restante o fecha exacta"
+          }
+        }
+      }
+    },
+    "Toggle reset time format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle reset time format"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cambiar formato de hora de reinicio"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

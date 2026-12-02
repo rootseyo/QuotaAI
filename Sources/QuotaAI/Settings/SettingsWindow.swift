@@ -23,6 +23,9 @@ struct SettingsRootView: View {
                     Label(L("Alerts"), systemImage: "bell")
                 }
         }
-        .frame(width: 500, height: 420)
+        .frame(
+            minWidth: 500, idealWidth: 500, maxWidth: .infinity,
+            minHeight: 420, idealHeight: 420, maxHeight: .infinity
+        )
     }
 }

@@ -30,6 +30,37 @@ final class MenuContentLayoutTests: XCTestCase {
     }
 
     @MainActor
+    func testSettingsRootViewFillsTallerWindowWithoutTopBottomGaps() async throws {
+        _ = NSApplication.shared
+        let suite = "SettingsLayoutTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let store = UsageStore(settings: settings, providers: [])
+        let host = NSHostingView(rootView: SettingsRootView(store: store, settings: settings))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 560),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        for _ in 0..<6 {
+            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        let scroll = try XCTUnwrap(findScrollView(in: host))
+        let scrollRect = host.convert(scroll.bounds, from: scroll)
+        // Form scroll view should fill the available window height instead of
+        // floating centered inside a fixed 420pt frame with top/bottom gaps.
+        XCTAssertGreaterThan(scrollRect.height, 460)
+    }
+
+    @MainActor
     private func makeMenu(providerCount: Int) async -> (host: NSHostingView<MenuContent>, window: NSWindow) {
         _ = NSApplication.shared
         let suite = "MenuContentLayoutTests.\(UUID().uuidString)"

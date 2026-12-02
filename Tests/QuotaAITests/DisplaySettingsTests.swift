@@ -96,6 +96,22 @@ final class DisplaySettingsTests: XCTestCase {
             .resetDescription(style: .absolute, now: Date(timeIntervalSince1970: 0)))
     }
 
+    @MainActor func testResetTimeStyleTogglePersistsInSettingsStore() {
+        let suite = "ResetTimeStyleToggle.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        XCTAssertEqual(settings.resetTimeStyle, .relative)
+
+        settings.resetTimeStyle.toggle()
+        XCTAssertEqual(settings.resetTimeStyle, .absolute)
+        XCTAssertEqual(SettingsStore(defaults: defaults).resetTimeStyle, .absolute)
+
+        settings.resetTimeStyle.toggle()
+        XCTAssertEqual(settings.resetTimeStyle, .relative)
+        XCTAssertEqual(SettingsStore(defaults: defaults).resetTimeStyle, .relative)
+    }
+
     func testMenuSummaryUsedMode() {
         let usage = ProviderUsage(
             planName: nil,

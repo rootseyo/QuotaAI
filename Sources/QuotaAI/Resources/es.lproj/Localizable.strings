@@ -170,6 +170,8 @@
 	<string>Los informes de Claude API devolvieron HTTP %@</string>
 	<key>Claude Code sign-in expired — run Claude Code once to refresh it</key>
 	<string>La sesión de Claude Code caducó: abre Claude Code una vez para renovarla</string>
+	<key>Click to toggle relative or exact reset time</key>
+	<string>Haz clic para alternar entre tiempo restante o fecha exacta</string>
 	<key>Codex CLI not found</key>
 	<string>No se encontró la CLI de Codex</string>
 	<key>Codex accounts</key>
@@ -514,6 +516,8 @@
 	<string>Cuota de tiempo</string>
 	<key>Today's totals are not yet fully reported by Anthropic.</key>
 	<string>Anthropic aún no ha informado todos los totales de hoy.</string>
+	<key>Toggle reset time format</key>
+	<string>Cambiar formato de hora de reinicio</string>
 	<key>Token quota</key>
 	<string>Cuota de tokens</string>
 	<key>Track renewal date</key>
