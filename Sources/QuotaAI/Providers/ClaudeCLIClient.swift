@@ -7,19 +7,28 @@ import Foundation
 /// refreshed by Claude Code itself.
 ///
 /// The `/usage` text is human-oriented, so parsing is defensive: anything
-/// unrecognised throws `parseFailed` and the provider falls back to the OAuth
-/// usage endpoint.
+/// unrecognised throws `parseFailed`. A background refresh then keeps the last
+/// reading as stale; an explicit refresh falls back to the OAuth usage endpoint.
 enum ClaudeCLIClient {
     /// Minimum time between CLI polls unless the user refreshes explicitly.
     static let pollInterval: TimeInterval = 5 * 60
     /// Plan name rarely changes; re-read it at most hourly.
     static let planInterval: TimeInterval = 60 * 60
 
-    enum CLIError: Error, Equatable {
+    enum CLIError: LocalizedError, Equatable {
         case notInstalled
         case timeout
         case failed(Int32)
         case parseFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .notInstalled: return L("Claude Code CLI not found")
+            case .timeout: return L("Claude Code took too long to report usage")
+            case .failed(let status): return L("Claude Code exited with status \(Int(status))")
+            case .parseFailed: return L("Couldn't read Claude Code's usage report")
+            }
+        }
     }
 
     struct Reading: Equatable, Sendable {

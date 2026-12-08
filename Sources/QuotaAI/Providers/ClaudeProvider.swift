@@ -8,9 +8,16 @@ import Security
 /// `ClaudeCLIClient`). Claude Code reads and renews its own credentials, so
 /// QuotaAI does not read the Keychain and expired tokens are not a concern.
 ///
-/// Fallback (CLI missing or its output unrecognised): Anthropic's OAuth usage
-/// endpoint with the token Claude Code stores locally (credentials file or
-/// Keychain). Read-only: the token is read fresh on each fetch and never refreshed here.
+/// Fallback: Anthropic's OAuth usage endpoint with the token Claude Code
+/// stores locally (credentials file or Keychain). Used when the CLI is not
+/// installed, or when the user explicitly refreshes after the CLI failed. A
+/// background refresh never swaps a CLI failure for the Keychain: the last
+/// reading turns stale instead, so a hiccup can't pop a password prompt.
+///
+/// Keychain prompts: Claude Code's Keychain item belongs to Claude Code, so
+/// reading it may ask for the user's password. Background refreshes read it
+/// with user interaction disabled; only an explicit Refresh may prompt.
+/// Read-only: the token is read fresh on each fetch and never refreshed here.
 /// Anthropic refresh tokens are single-use, so refreshing Claude Code's token
 /// would sign Claude Code out. When the stored token has expired we report it
 /// and wait for Claude Code to renew it the next time it runs.
@@ -23,8 +30,9 @@ struct ClaudeProvider: UsageProvider {
     var keychainService = "Claude Code-credentials"
     var cache: ClaudeSessionCache = ClaudeProvider.sharedCache
     var transport: ClaudeTransport = .live
-    /// Overrides the on-disk/Keychain lookup (tests only).
-    var credentialsLoader: (@Sendable () throws -> Credentials)?
+    /// Overrides the on-disk/Keychain lookup (tests only). The argument says
+    /// whether a Keychain prompt is allowed.
+    var credentialsLoader: (@Sendable (_ allowKeychainPrompt: Bool) throws -> Credentials)?
     /// Primary CLI source; nil disables it.
     var cli: ClaudeCLISource? = .live
     var cliCache: ClaudeCLICache = ClaudeProvider.sharedCLICache
@@ -55,10 +63,17 @@ struct ClaudeProvider: UsageProvider {
             do {
                 return try await fetchViaCLI(cli, executable: executable, forceRefresh: forceRefresh)
             } catch {
+                // Background refreshes keep the CLI as the only source; the
+                // store keeps showing the last reading as stale.
+                guard forceRefresh else {
+                    DebugLog.write("claude cli: failed (\(error)); background refresh, no fallback")
+                    throw error
+                }
                 DebugLog.write("claude cli: failed (\(error)); falling back to OAuth usage")
             }
         }
-        return try await fetchViaOAuth(forceRefresh: forceRefresh)
+        // A forced refresh is an explicit user action, so it may prompt.
+        return try await fetchViaOAuth(forceRefresh: forceRefresh, allowKeychainPrompt: forceRefresh)
     }
 
     func fetchViaCLI(_ cli: ClaudeCLISource, executable: URL, forceRefresh: Bool) async throws -> ProviderUsage {
@@ -71,8 +86,9 @@ struct ClaudeProvider: UsageProvider {
         return Self.usage(from: reading, plan: plan, asOf: readAt)
     }
 
-    func fetchViaOAuth(forceRefresh: Bool) async throws -> ProviderUsage {
-        let stored = try credentialsLoader?() ?? loadCredentials()
+    func fetchViaOAuth(forceRefresh: Bool, allowKeychainPrompt: Bool) async throws -> ProviderUsage {
+        let stored = try credentialsLoader?(allowKeychainPrompt)
+            ?? loadCredentials(allowKeychainPrompt: allowKeychainPrompt)
         let now = Date()
         let response = try await cache.usage(
             stored: stored, now: now, forceRefresh: forceRefresh, transport: transport
@@ -112,14 +128,18 @@ struct ClaudeProvider: UsageProvider {
         let claudeAiOauth: OAuth
     }
 
-    func loadCredentials() throws -> Credentials {
+    func loadCredentials(allowKeychainPrompt: Bool) throws -> Credentials {
         if let data = FileManager.default.contents(atPath: credentialsPath),
            let creds = Self.decodeCredentials(data) {
             return creds
         }
-        if let data = Self.keychainSecret(service: keychainService),
-           let creds = Self.decodeCredentials(data) {
-            return creds
+        switch Self.keychainSecret(service: keychainService, allowPrompt: allowKeychainPrompt) {
+        case .found(let data):
+            if let creds = Self.decodeCredentials(data) { return creds }
+        case .needsApproval:
+            throw ClaudeError.keychainApprovalNeeded
+        case .unavailable:
+            break
         }
         throw ClaudeError.notSignedIn
     }
@@ -238,7 +258,27 @@ struct ClaudeProvider: UsageProvider {
         return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
     }
 
-    static func keychainSecret(service: String) -> Data? {
+    enum KeychainRead: Equatable {
+        case found(Data)
+        /// Reading needs the user's approval, which a background read may not ask for.
+        case needsApproval
+        /// Missing, denied, or unreadable.
+        case unavailable
+    }
+
+    /// Serializes reads, because user interaction is a process-wide Keychain setting.
+    private static let keychainLock = NSLock()
+
+    /// Reads Claude Code's Keychain item. With `allowPrompt` false the read
+    /// never shows the "allow access" dialog: it fails instead, and the
+    /// caller asks the user to refresh explicitly. Once the user picks
+    /// "Always Allow", silent reads succeed.
+    ///
+    /// `kSecUseAuthenticationUIFail` does not suppress this ACL dialog for
+    /// file-based Keychain items (verified on macOS 26), so the deprecated
+    /// process-wide switch is the only way to read without prompting.
+    static func keychainSecret(service: String, allowPrompt: Bool) -> KeychainRead {
+        guard keychainItemExists(service: service) else { return .unavailable }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -246,8 +286,17 @@ struct ClaudeProvider: UsageProvider {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        let status: OSStatus = keychainLock.withLock {
+            if !allowPrompt { SecKeychainSetUserInteractionAllowed(false) }
+            defer { if !allowPrompt { SecKeychainSetUserInteractionAllowed(true) } }
+            return SecItemCopyMatching(query as CFDictionary, &result)
+        }
+        if status == errSecSuccess, let data = result as? Data { return .found(data) }
+        if !allowPrompt, status == errSecInteractionNotAllowed || status == errSecAuthFailed {
+            return .needsApproval
+        }
+        DebugLog.write("claude keychain: read failed (status \(status))")
+        return .unavailable
     }
 }
 
@@ -341,6 +390,7 @@ actor ClaudeSessionCache {
 
 enum ClaudeError: LocalizedError, Equatable {
     case notSignedIn
+    case keychainApprovalNeeded
     case sessionExpired
     case unauthorized
     case rateLimited(retryAfter: TimeInterval?)
@@ -350,6 +400,8 @@ enum ClaudeError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notSignedIn: return L("Not signed in to Claude Code")
+        case .keychainApprovalNeeded:
+            return L("Click Refresh to allow reading Claude Code's sign-in from the Keychain")
         case .sessionExpired, .unauthorized:
             return L("Claude Code sign-in expired — run Claude Code once to refresh it")
         case .rateLimited: return L("Anthropic rate-limited the usage request")

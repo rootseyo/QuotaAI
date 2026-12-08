@@ -180,10 +180,15 @@ private struct MenuProviderScrollView<Content: View>: NSViewRepresentable {
     }
 }
 
-/// Reports the visible height of the display that owns MenuBarExtra's popup.
-/// The popup window is created after the initial SwiftUI layout, so this is a
-/// zero-size probe rather than a GeometryReader that could participate in a
-/// layout feedback loop.
+/// Reports the visible height of the display that owns MenuBarExtra's popup,
+/// and keeps the popup no taller than its content.
+///
+/// The probe sits in the content's `.background`, so its frame is exactly the
+/// content's size. MenuBarExtra grows its window when the content grows but
+/// never shrinks it, and SwiftUI centers the fixed-size content in the
+/// leftover height, leaving empty bands above and below. The probe trims that
+/// excess, keeping the top edge pinned under the menu bar. It is an AppKit
+/// view rather than a GeometryReader so it cannot feed back into SwiftUI layout.
 private struct MenuWindowScreenReader: NSViewRepresentable {
     let onVisibleHeightChange: (CGFloat) -> Void
 
@@ -221,6 +226,12 @@ private struct MenuWindowScreenReader: NSViewRepresentable {
                         name: NSWindow.didChangeScreenNotification,
                         object: window
                     )
+                    NotificationCenter.default.addObserver(
+                        self,
+                        selector: #selector(windowDidResize),
+                        name: NSWindow.didResizeNotification,
+                        object: window
+                    )
                 }
                 NotificationCenter.default.addObserver(
                     self,
@@ -230,6 +241,12 @@ private struct MenuWindowScreenReader: NSViewRepresentable {
                 )
             }
             reportVisibleHeight()
+            scheduleFitWindowToContent()
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            scheduleFitWindowToContent()
         }
 
         deinit {
@@ -238,6 +255,27 @@ private struct MenuWindowScreenReader: NSViewRepresentable {
 
         @objc private func windowScreenChanged() {
             reportVisibleHeight()
+        }
+
+        @objc private func windowDidResize() {
+            scheduleFitWindowToContent()
+        }
+
+        /// Deferred so the window is never resized in the middle of a layout pass.
+        private func scheduleFitWindowToContent() {
+            DispatchQueue.main.async { [weak self] in
+                self?.fitWindowToContent()
+            }
+        }
+
+        private func fitWindowToContent() {
+            guard let window, let contentView = window.contentView, bounds.height > 0 else { return }
+            let excess = contentView.bounds.height - bounds.height
+            guard excess >= 1 else { return }
+            var frame = window.frame
+            frame.size.height -= excess
+            frame.origin.y += excess
+            window.setFrame(frame, display: true)
         }
 
         func reportVisibleHeight() {

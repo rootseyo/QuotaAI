@@ -168,8 +168,16 @@
 	<string>Límite de solicitudes de informes de Claude API alcanzado (HTTP 429)</string>
 	<key>Claude API reporting returned HTTP %@</key>
 	<string>Los informes de Claude API devolvieron HTTP %@</string>
+	<key>Claude Code CLI not found</key>
+	<string>No se encontró la CLI de Claude Code</string>
+	<key>Claude Code exited with status %lld</key>
+	<string>Claude Code terminó con el estado %lld</string>
 	<key>Claude Code sign-in expired — run Claude Code once to refresh it</key>
 	<string>La sesión de Claude Code caducó: abre Claude Code una vez para renovarla</string>
+	<key>Claude Code took too long to report usage</key>
+	<string>Claude Code tardó demasiado en informar del uso</string>
+	<key>Click Refresh to allow reading Claude Code's sign-in from the Keychain</key>
+	<string>Haz clic en Actualizar para permitir leer el inicio de sesión de Claude Code desde el Llavero</string>
 	<key>Click to toggle relative or exact reset time</key>
 	<string>Haz clic para alternar entre tiempo restante o fecha exacta</string>
 	<key>Codex CLI not found</key>
@@ -218,6 +226,8 @@
 	<string>No se pudo verificar la clave</string>
 	<key>Couldn't install the command-line tool: %@</key>
 	<string>No se pudo instalar la herramienta de línea de comandos: %@</string>
+	<key>Couldn't read Claude Code's usage report</key>
+	<string>No se pudo leer el informe de uso de Claude Code</string>
 	<key>Count direction</key>
 	<string>Dirección del conteo</string>
 	<key>Credits</key>

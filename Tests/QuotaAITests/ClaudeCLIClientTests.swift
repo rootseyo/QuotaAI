@@ -77,13 +77,14 @@ final class ClaudeCLIClientTests: XCTestCase {
 
     // MARK: - Provider wiring
 
-    private func provider(cli: ClaudeCLISource) -> ClaudeProvider {
+    private func provider(cli: ClaudeCLISource, prompts: PromptLog? = nil) -> ClaudeProvider {
         var provider = ClaudeProvider()
         provider.cli = cli
         provider.cliCache = ClaudeCLICache()
         provider.cache = ClaudeSessionCache()
-        provider.credentialsLoader = {
-            ClaudeProvider.Credentials(accessToken: "oauth", expiresAt: Date().addingTimeInterval(3600), subscriptionType: "max")
+        provider.credentialsLoader = { allowPrompt in
+            prompts?.record(allowPrompt)
+            return ClaudeProvider.Credentials(accessToken: "oauth", expiresAt: Date().addingTimeInterval(3600), subscriptionType: "max")
         }
         provider.transport = ClaudeTransport(usage: { _ in
             ClaudeProvider.UsageResponse(sevenDay: .init(utilization: 50, resetsAt: nil))
@@ -111,15 +112,33 @@ final class ClaudeCLIClientTests: XCTestCase {
         XCTAssertEqual(calls, 1, "second fetch within the poll interval reuses the CLI reading")
     }
 
-    func testFallsBackToOAuthWhenCLIFails() async throws {
+    func testExplicitRefreshFallsBackToOAuthWhenCLIFails() async throws {
         let cli = ClaudeCLISource(
             executable: { URL(fileURLWithPath: "/usr/bin/true") },
             readUsage: { _ in throw ClaudeCLIClient.CLIError.parseFailed },
             readPlan: { _ in nil }
         )
-        let usage = try await provider(cli: cli).fetch(forceRefresh: true)
+        let prompts = PromptLog()
+        let usage = try await provider(cli: cli, prompts: prompts).fetch(forceRefresh: true)
         XCTAssertEqual(usage.planName, "Max")
         XCTAssertEqual(usage.windows.first?.usedPercent, 50)
+        XCTAssertEqual(prompts.values, [true], "an explicit refresh may ask for Keychain access")
+    }
+
+    func testBackgroundRefreshDoesNotFallBackWhenCLIFails() async {
+        let cli = ClaudeCLISource(
+            executable: { URL(fileURLWithPath: "/usr/bin/true") },
+            readUsage: { _ in throw ClaudeCLIClient.CLIError.timeout },
+            readPlan: { _ in nil }
+        )
+        let prompts = PromptLog()
+        do {
+            _ = try await provider(cli: cli, prompts: prompts).fetch(forceRefresh: false)
+            XCTFail("expected the CLI error")
+        } catch {
+            XCTAssertEqual(error as? ClaudeCLIClient.CLIError, .timeout)
+        }
+        XCTAssertEqual(prompts.values, [], "credentials must not be read on a background CLI failure")
     }
 
     func testFallsBackToOAuthWhenCLIMissing() async throws {
@@ -128,9 +147,26 @@ final class ClaudeCLIClientTests: XCTestCase {
             readUsage: { _ in XCTFail("not installed"); throw ClaudeCLIClient.CLIError.notInstalled },
             readPlan: { _ in nil }
         )
-        let usage = try await provider(cli: cli).fetch(forceRefresh: true)
+        let prompts = PromptLog()
+        let provider = provider(cli: cli, prompts: prompts)
+        let usage = try await provider.fetch(forceRefresh: false)
         XCTAssertEqual(usage.windows.first?.usedPercent, 50)
+        _ = try await provider.fetch(forceRefresh: true)
+        XCTAssertEqual(prompts.values, [false, true], "only the explicit refresh may prompt")
     }
+
+    func testCLIErrorsHaveReadableMessages() {
+        XCTAssertEqual(ClaudeCLIClient.CLIError.timeout.localizedDescription, L("Claude Code took too long to report usage"))
+        XCTAssertEqual(ClaudeError.keychainApprovalNeeded.localizedDescription,
+                       L("Click Refresh to allow reading Claude Code's sign-in from the Keychain"))
+    }
+}
+
+private final class PromptLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [Bool] = []
+    func record(_ allowPrompt: Bool) { lock.withLock { recorded.append(allowPrompt) } }
+    var values: [Bool] { lock.withLock { recorded } }
 }
 
 private actor CallCounter {

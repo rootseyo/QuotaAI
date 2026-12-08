@@ -111,9 +111,16 @@ announcement drafts, environment specifics) and complements this file.
   hourly). Polled at most every 5 min (`ClaudeCLICache`) unless forced.
   Claude Code reads/renews its own creds, so no Keychain prompt and no expiry
   handling. Use `CLITool.run` — `Process.waitUntilExit()` hung on the
-  cooperative pool. Any CLI failure/unparsed text falls back to OAuth:
-  OAuth creds from `~/.claude/.credentials.json`, falling back to
-  Keychain item `Claude Code-credentials`. `expiresAt` is in **milliseconds**.
+  cooperative pool. A CLI failure/unparsed text falls back to OAuth ONLY on
+  an explicit (forced) refresh; background refreshes rethrow so the last
+  reading goes stale (no surprise password prompt). OAuth is also used when
+  the CLI is not installed. OAuth creds from `~/.claude/.credentials.json`,
+  falling back to Keychain item `Claude Code-credentials`, which belongs to
+  Claude Code and can prompt for the login password. Background reads disable
+  Keychain interaction (`SecKeychainSetUserInteractionAllowed(false)` under a
+  lock; `kSecUseAuthenticationUIFail` does NOT suppress this ACL dialog) and
+  report "click Refresh to allow"; only a forced refresh may prompt.
+  `expiresAt` is in **milliseconds**.
   READ-ONLY (macOS and Windows): QuotaAI NEVER refreshes the token. Anthropic
   refresh tokens are single-use, so refreshing Claude Code's token would sign
   Claude Code out. An expired token (or a 401) is reported as "sign-in

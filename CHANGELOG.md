@@ -3,6 +3,16 @@
 All notable changes to AgentMeter. Format follows [Keep a Changelog](https://keepachangelog.com);
 versions follow semantic-ish `MAJOR.MINOR.PATCH`.
 
+## [Unreleased]
+
+### Fixed
+- The menu bar dropdown no longer keeps empty space above and below the
+  usage list after its content gets shorter.
+- Claude no longer asks for your login password during background
+  refreshes. If the `claude` CLI fails briefly, the last reading is shown as
+  stale. When QuotaAI needs Claude Code's Keychain item, it asks for
+  approval only after you click Refresh.
+
 ## [1.13.3] — 2026-11-29
 
 ### Fixed

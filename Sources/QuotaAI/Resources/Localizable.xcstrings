@@ -4372,6 +4372,56 @@
           }
         }
       }
+    },
+    "Click Refresh to allow reading Claude Code's sign-in from the Keychain": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haz clic en Actualizar para permitir leer el inicio de sesión de Claude Code desde el Llavero"
+          }
+        }
+      }
+    },
+    "Claude Code CLI not found": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se encontró la CLI de Claude Code"
+          }
+        }
+      }
+    },
+    "Claude Code took too long to report usage": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code tardó demasiado en informar del uso"
+          }
+        }
+      }
+    },
+    "Claude Code exited with status %lld": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code terminó con el estado %lld"
+          }
+        }
+      }
+    },
+    "Couldn't read Claude Code's usage report": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo leer el informe de uso de Claude Code"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
