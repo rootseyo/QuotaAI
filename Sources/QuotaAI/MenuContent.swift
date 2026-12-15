@@ -128,55 +128,35 @@ struct MenuContent: View {
     }
 }
 
-/// Size the viewport from the hosted content in the same layout pass. SwiftUI
-/// ScrollView + GeometryReader can retain the initial tall popup proposal after
-/// its content shrinks. Explicit AppKit sizing also disables automatic top insets.
-private struct MenuProviderScrollView<Content: View>: NSViewRepresentable {
+/// Sizes the viewport from the content's own measured height, never from the
+/// popup's proposal: the content is laid out at its ideal height inside the
+/// ScrollView, and the ScrollView gets an explicit frame of
+/// `min(contentHeight, maxHeight)`. Everything stays in one SwiftUI hierarchy,
+/// so any change inside a provider row (loading -> ready, a toggled reset time,
+/// a provider appearing or disappearing) re-measures the whole popup. A nested
+/// NSHostingView did not: its updates never reached the outer layout, so the
+/// popup kept its old height and SwiftUI centered the content in it, leaving
+/// empty bands above and below.
+private struct MenuProviderScrollView<Content: View>: View {
     let maxHeight: CGFloat
     @ViewBuilder let content: () -> Content
+    @State private var contentHeight: CGFloat = 0
 
-    func makeNSView(context: Context) -> ContentScrollView {
-        ContentScrollView()
-    }
-
-    func updateNSView(_ view: ContentScrollView, context: Context) {
-        view.host.rootView = AnyView(content().frame(width: 292, alignment: .topLeading)
-            .fixedSize(horizontal: false, vertical: true))
-        view.updateDocumentSize()
-        view.invalidateIntrinsicContentSize()
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ContentScrollView, context: Context) -> CGSize? {
-        nsView.updateDocumentSize()
-        return CGSize(width: 292, height: min(maxHeight, nsView.host.fittingSize.height))
-    }
-
-    final class ContentScrollView: NSScrollView {
-        let host = NSHostingView(rootView: AnyView(EmptyView()))
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-            drawsBackground = false
-            borderType = .noBorder
-            hasVerticalScroller = true
-            autohidesScrollers = true
-            scrollerStyle = .overlay
-            automaticallyAdjustsContentInsets = false
-            contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
-            contentView = TopAlignedClipView()
-            contentView.drawsBackground = false
-            documentView = host
+    var body: some View {
+        ScrollView(.vertical) {
+            content()
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    let rounded = height.rounded(.up)
+                    if contentHeight != rounded { contentHeight = rounded }
+                }
         }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        func updateDocumentSize() {
-            host.setFrameSize(NSSize(width: 292, height: host.fittingSize.height))
-        }
-    }
-
-    final class TopAlignedClipView: NSClipView {
-        override var isFlipped: Bool { true }
+        .contentMargins(0, for: .scrollContent)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: max(1, min(maxHeight, contentHeight)))
     }
 }
 
