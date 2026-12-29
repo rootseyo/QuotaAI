@@ -12,6 +12,13 @@ versions follow semantic-ish `MAJOR.MINOR.PATCH`.
   refreshes. If the `claude` CLI fails briefly, the last reading is shown as
   stale. When QuotaAI needs Claude Code's Keychain item, it asks for
   approval only after you click Refresh.
+- Claude's weekly reset time is shown again when it falls in the next year.
+- Refreshing Claude while another refresh is running now shows the new
+  reading instead of the previous one, and runs `claude` only once.
+- With a 5-minute refresh interval, Claude updates every 5 minutes instead of
+  about every 10.
+- After the `claude` CLI fails, background refreshes wait a minute before
+  running it again.
 
 ## [1.13.3] — 2026-11-29
 
