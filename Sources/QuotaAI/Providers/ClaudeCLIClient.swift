@@ -12,6 +12,11 @@ import Foundation
 enum ClaudeCLIClient {
     /// Minimum time between CLI polls unless the user refreshes explicitly.
     static let pollInterval: TimeInterval = 5 * 60
+    /// Slack for timer jitter, so a refresh timer with the same period as
+    /// `pollInterval` polls on every tick.
+    static let pollTolerance: TimeInterval = 5
+    /// Background refreshes wait this long after a failed run before retrying.
+    static let failureCooldown: TimeInterval = 60
     /// Plan name rarely changes; re-read it at most hourly.
     static let planInterval: TimeInterval = 60 * 60
 
@@ -128,12 +133,14 @@ enum ClaudeCLIClient {
         return max(0, min(100, value))
     }
 
-    /// `resets Nov 28 at 9:40pm (Asia/Seoul)`, `resets 9am (Asia/Seoul)`.
-    /// The year is not printed, so the next matching date on/after `now` wins.
+    /// `resets Nov 28 at 9:40pm (Asia/Seoul)`, `resets 9am (Asia/Seoul)`,
+    /// `resets Jan 2, 2027 at 9am (Asia/Seoul)`. The year is printed only when
+    /// it differs from the current one (Claude Code 2.1.356); without it, the
+    /// next matching date on/after `now` wins.
     static func resetDate(in text: String, now: Date) -> Date? {
-        let pattern = #"resets\s+(?:([A-Za-z]{3,9})\s+(\d{1,2})(?:,?\s+at)?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?"#
+        let pattern = #"resets\s+(?:([A-Za-z]{3,9})\s+(\d{1,2})(?:,?\s+(\d{4}))?(?:,?\s+at)?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?"#
         guard let g = firstMatch(pattern, in: text) else { return nil }
-        let match = (monthName: g[0], day: g[1], hour: g[2], minute: g[3], meridiem: g[4], zone: g[5])
+        let match = (monthName: g[0], day: g[1], year: g[2], hour: g[3], minute: g[4], meridiem: g[5], zone: g[6])
 
         var calendar = Calendar(identifier: .gregorian)
         if let zoneName = match.zone, let zone = TimeZone(identifier: String(zoneName)) {
@@ -156,6 +163,10 @@ enum ClaudeCLIClient {
             guard let month = monthNumber(String(monthName)), let day = Int(dayText) else { return nil }
             components.month = month
             components.day = day
+            if let year = match.year.flatMap({ Int($0) }) {
+                components.year = year
+                return calendar.date(from: components)
+            }
             for year in [today.year ?? 0, (today.year ?? 0) + 1] {
                 components.year = year
                 // Allow a little slack: a reset that just passed is still "this" one.
@@ -227,48 +238,76 @@ enum ClaudeCLIClient {
 }
 
 /// Caches CLI readings so the `claude` process runs at most every
-/// `ClaudeCLIClient.pollInterval`, and concurrent refreshes share one run.
+/// `ClaudeCLIClient.pollInterval`, concurrent refreshes share one run, and a
+/// failed run is not retried in the background for `failureCooldown`.
 actor ClaudeCLICache {
     typealias UsageReader = @Sendable () async throws -> ClaudeCLIClient.Reading
     typealias PlanReader = @Sendable () async throws -> String?
+    typealias Entry = (reading: ClaudeCLIClient.Reading, at: Date)
 
-    private var last: (reading: ClaudeCLIClient.Reading, at: Date)?
+    /// `startedAt` drives the poll interval and `at` (completion) is shown to
+    /// the user. Measuring from completion would make a refresh timer with the
+    /// same period land just short of the interval and skip every other tick.
+    private var last: (entry: Entry, startedAt: Date)?
+    private var lastFailure: (error: Error, at: Date)?
+    private var inflight: Task<Entry, Error>?
+
     private var plan: (value: String?, at: Date)?
-    private var inflight: Task<ClaudeCLIClient.Reading, Error>?
+    private var planFailure: (error: Error, at: Date)?
+    private var planInflight: Task<String?, Error>?
 
     func reading(
         now: Date,
         forceRefresh: Bool,
         readUsage: @escaping UsageReader
-    ) async throws -> (reading: ClaudeCLIClient.Reading, at: Date) {
-        if !forceRefresh, let last, now.timeIntervalSince(last.at) < ClaudeCLIClient.pollInterval {
-            return last
+    ) async throws -> Entry {
+        // Join a run already in progress and use its result, not the old one.
+        // Background callers with a fresh reading don't need to wait for it.
+        if !forceRefresh, let last,
+           now.timeIntervalSince(last.startedAt)
+            < ClaudeCLIClient.pollInterval - ClaudeCLIClient.pollTolerance {
+            return last.entry
         }
-        if let inflight, let last {
-            _ = try await inflight.value
-            return last
+        if let inflight { return try await inflight.value }
+        if !forceRefresh, let lastFailure,
+           now.timeIntervalSince(lastFailure.at) < ClaudeCLIClient.failureCooldown {
+            throw lastFailure.error
         }
-        let task = Task { try await readUsage() }
+
+        let task = Task { () throws -> Entry in (reading: try await readUsage(), at: Date()) }
         inflight = task
         defer { inflight = nil }
-        let reading = try await task.value
-        let entry = (reading: reading, at: Date())
-        last = entry
-        return entry
+        do {
+            let entry = try await task.value
+            last = (entry, now)
+            lastFailure = nil
+            return entry
+        } catch {
+            lastFailure = (error, Date())
+            throw error
+        }
     }
 
     func plan(now: Date, readPlan: @escaping PlanReader) async throws -> String? {
         if let plan, now.timeIntervalSince(plan.at) < ClaudeCLIClient.planInterval {
             return plan.value
         }
-        let value = try await readPlan()
-        plan = (value, now)
-        return value
-    }
+        if let planInflight { return try await planInflight.value }
+        if let planFailure, now.timeIntervalSince(planFailure.at) < ClaudeCLIClient.failureCooldown {
+            throw planFailure.error
+        }
 
-    func reset() {
-        last = nil
-        plan = nil
-        inflight = nil
+        let task = Task { try await readPlan() }
+        planInflight = task
+        defer { planInflight = nil }
+        do {
+            let value = try await task.value
+            plan = (value, now)
+            planFailure = nil
+            return value
+        } catch {
+            planFailure = (error, Date())
+            throw error
+        }
     }
 }

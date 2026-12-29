@@ -57,6 +57,19 @@ final class ClaudeCLIClientTests: XCTestCase {
         XCTAssertEqual(ClaudeCLIClient.resetDate(in: "resets 9:30am (Asia/Seoul)", now: now), date(2026, 11, 29, 9, 30))
     }
 
+    /// Captured from Claude Code 2.1.356: the year appears when it differs from now.
+    func testParsesResetWithExplicitYear() {
+        let text = """
+        Current session: 40% used · 1h 30m of 5h · resets Dec 30 at 12:50am (Asia/Seoul)
+        Current week (all models): 41% used · day 4 of 7 · resets Jan 2, 2027 at 9am (Asia/Seoul)
+        """
+        let reading = ClaudeCLIClient.parseUsage(text, now: date(2026, 12, 29, 21, 20))
+        XCTAssertEqual(reading.fiveHour?.usedPercent, 40)
+        XCTAssertEqual(reading.fiveHour?.resetsAt, date(2026, 12, 30, 0, 50))
+        XCTAssertEqual(reading.weekly?.usedPercent, 41)
+        XCTAssertEqual(reading.weekly?.resetsAt, date(2027, 1, 2, 9))
+    }
+
     func testUnrecognisedTextIsEmpty() {
         XCTAssertTrue(ClaudeCLIClient.parseUsage("/usage is only available for subscription plans", now: Date()).isEmpty)
     }
@@ -155,6 +168,95 @@ final class ClaudeCLIClientTests: XCTestCase {
         XCTAssertEqual(prompts.values, [false, true], "only the explicit refresh may prompt")
     }
 
+    // MARK: - Cache
+
+    /// Reports 10%, 20%, ... on successive runs, each slow enough to overlap.
+    private func slowReader(_ counter: CallCounter) -> ClaudeCLICache.UsageReader {
+        {
+            let run = await counter.next()
+            try await Task.sleep(nanoseconds: 200_000_000)
+            return .init(weekly: .init(usedPercent: Double(run * 10), resetsAt: nil))
+        }
+    }
+
+    func testRefreshDuringRunReturnsTheNewReading() async throws {
+        let cache = ClaudeCLICache()
+        let counter = CallCounter()
+        let read = slowReader(counter)
+        _ = try await cache.reading(now: Date(), forceRefresh: true, readUsage: read)
+        async let first = cache.reading(now: Date(), forceRefresh: true, readUsage: read)
+        async let second = cache.reading(now: Date(), forceRefresh: true, readUsage: read)
+        let percents = try await [first, second].map { $0.reading.weekly?.usedPercent }
+        XCTAssertEqual(percents, [20, 20])
+        let calls = await counter.value
+        XCTAssertEqual(calls, 2, "overlapping refreshes share one run")
+    }
+
+    func testFirstConcurrentReadsShareOneRun() async throws {
+        let cache = ClaudeCLICache()
+        let counter = CallCounter()
+        let read = slowReader(counter)
+        async let first = cache.reading(now: Date(), forceRefresh: false, readUsage: read)
+        async let second = cache.reading(now: Date(), forceRefresh: false, readUsage: read)
+        _ = try await (first, second)
+        let calls = await counter.value
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testPollsOnEveryTickOfAnEqualTimer() async throws {
+        let cache = ClaudeCLICache()
+        let counter = CallCounter()
+        let read = slowReader(counter)
+        let start = Date()
+        _ = try await cache.reading(now: start, forceRefresh: false, readUsage: read)
+        _ = try await cache.reading(now: start.addingTimeInterval(240), forceRefresh: false, readUsage: read)
+        var calls = await counter.value
+        XCTAssertEqual(calls, 1, "still cached within the poll interval")
+        _ = try await cache.reading(now: start.addingTimeInterval(299.9), forceRefresh: false, readUsage: read)
+        calls = await counter.value
+        XCTAssertEqual(calls, 2, "a slightly early 5-minute tick must poll")
+    }
+
+    func testBackgroundRetryWaitsAfterFailure() async throws {
+        let cache = ClaudeCLICache()
+        let counter = CallCounter()
+        let fail: ClaudeCLICache.UsageReader = {
+            _ = await counter.next()
+            throw ClaudeCLIClient.CLIError.timeout
+        }
+        let start = Date()
+        for (offset, force, expected) in [(0.0, false, 1), (30, false, 1), (30, true, 2), (90, false, 3)] {
+            do {
+                _ = try await cache.reading(now: start.addingTimeInterval(offset), forceRefresh: force, readUsage: fail)
+                XCTFail("expected the CLI error")
+            } catch {
+                XCTAssertEqual(error as? ClaudeCLIClient.CLIError, .timeout)
+            }
+            let calls = await counter.value
+            XCTAssertEqual(calls, expected, "offset \(offset), force \(force)")
+        }
+    }
+
+    func testPlanRetryWaitsAfterFailure() async throws {
+        let cache = ClaudeCLICache()
+        let counter = CallCounter()
+        let read: ClaudeCLICache.PlanReader = {
+            if await counter.next() == 1 { throw ClaudeCLIClient.CLIError.timeout }
+            return "pro"
+        }
+        let start = Date()
+        for offset in [0.0, 30] {
+            let plan = try? await cache.plan(now: start.addingTimeInterval(offset), readPlan: read)
+            XCTAssertNil(plan ?? nil)
+        }
+        var calls = await counter.value
+        XCTAssertEqual(calls, 1)
+        let plan = try await cache.plan(now: start.addingTimeInterval(90), readPlan: read)
+        XCTAssertEqual(plan, "pro")
+        calls = await counter.value
+        XCTAssertEqual(calls, 2)
+    }
+
     func testCLIErrorsHaveReadableMessages() {
         XCTAssertEqual(ClaudeCLIClient.CLIError.timeout.localizedDescription, L("Claude Code took too long to report usage"))
         XCTAssertEqual(ClaudeError.keychainApprovalNeeded.localizedDescription,
@@ -172,4 +274,5 @@ private final class PromptLog: @unchecked Sendable {
 private actor CallCounter {
     var value = 0
     func bump() { value += 1 }
+    func next() -> Int { value += 1; return value }
 }

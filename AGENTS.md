@@ -106,10 +106,12 @@ announcement drafts, environment specifics) and complements this file.
   --no-session-persistence --settings '{"disableAllHooks":true}'` runs the
   local `/usage` command (no model call, ~1.5 s, cwd = temp dir) and its JSON
   `result` text is parsed (`Current session: N% used · resets Nov 28 at
-  9:40pm (Asia/Seoul)`, `Current week (all models|Sonnet only|Opus): …`; year
-  is not printed). Plan from `claude auth status --json` (`subscriptionType`,
-  hourly). Polled at most every 5 min (`ClaudeCLICache`) unless forced.
-  Claude Code reads/renews its own creds, so no Keychain prompt and no expiry
+  9:40pm (Asia/Seoul)`, `Current week (all models|Sonnet only|Opus): …`; the
+  year is printed only when it differs from now, `resets Jan 2, 2027 at 9am`).
+  Plan from `claude auth status --json` (`subscriptionType`,
+  hourly). Polled at most every 5 min (`ClaudeCLICache`) unless forced,
+  measured from the start of a run; background retries wait 60 s after a
+  failure. Claude Code reads/renews its own creds, so no Keychain prompt and no expiry
   handling. Use `CLITool.run` — `Process.waitUntilExit()` hung on the
   cooperative pool. A CLI failure/unparsed text falls back to OAuth ONLY on
   an explicit (forced) refresh; background refreshes rethrow so the last
